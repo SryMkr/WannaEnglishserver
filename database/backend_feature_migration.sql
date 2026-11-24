@@ -2,10 +2,13 @@
 -- Usage: mysql -u <user> -p <database> < database/backend_feature_migration.sql
 --
 -- Scope:
--- 1. Business tables only: matchmaking, custom training words, mode entry, tutorial state, remote config events.
+-- 1. Additive backend tables and columns for matchmaking, friend rooms, study sessions,
+--    leaderboard profiles, vocabulary contributions, customer-service replies, and events.
 -- 2. Protected word-base tables are not deleted, rebuilt, or rewritten:
 --    vocabulary, vocabulary_level_relation, prefix_code, root_code, suffix_code, language_level_code.
--- 3. Idempotent for production: safe to run more than once.
+-- 3. No user rows are deleted or batch-updated. Existing feature rows are preserved.
+-- 4. Idempotent for compatible schemas: safe to run more than once.
+-- 5. This file performs DDL; MySQL DDL may implicitly commit. Back up before production use.
 
 CREATE TABLE IF NOT EXISTS matchmaking_room (
     room_id VARCHAR(64) PRIMARY KEY,
@@ -99,6 +102,34 @@ CREATE TABLE IF NOT EXISTS user_custom_training_word (
     UNIQUE KEY uk_user_custom_training_word_order (user_id, sort_order),
     CONSTRAINT user_custom_training_word_fk_user FOREIGN KEY (user_id) REFERENCES user_profile(user_id),
     CONSTRAINT user_custom_training_word_fk_word FOREIGN KEY (word_id) REFERENCES vocabulary(word_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Daily rewarded-video claims are kept separate from the persistent custom word list.
+CREATE TABLE IF NOT EXISTS user_custom_training_daily_reward (
+    user_id BIGINT NOT NULL,
+    china_date DATE NOT NULL,
+    claim_id VARCHAR(80) NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id, china_date, claim_id),
+    KEY idx_custom_training_daily_reward_date (china_date),
+    CONSTRAINT fk_custom_training_daily_reward_user
+        FOREIGN KEY (user_id) REFERENCES user_profile(user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS user_custom_training_today_word (
+    user_id BIGINT NOT NULL,
+    china_date DATE NOT NULL,
+    word_id INT NOT NULL,
+    sort_order TINYINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id, china_date, word_id),
+    UNIQUE KEY uk_custom_training_today_word_order (user_id, china_date, sort_order),
+    KEY idx_custom_training_today_word_date (china_date),
+    CONSTRAINT fk_custom_training_today_word_user
+        FOREIGN KEY (user_id) REFERENCES user_profile(user_id),
+    CONSTRAINT fk_custom_training_today_word_word
+        FOREIGN KEY (word_id) REFERENCES vocabulary(word_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS user_mode_entry_event (
@@ -598,10 +629,107 @@ SET @sql = (
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- Leaderboard and friend-room profile fields. Nullable additions preserve existing users.
+SET @sql = (
+    SELECT IF(EXISTS(
+        SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_profile' AND COLUMN_NAME = 'wechat_nickname'
+    ), 'SELECT 1',
+        'ALTER TABLE user_profile ADD COLUMN wechat_nickname VARCHAR(64) NULL')
+);
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (
+    SELECT IF(EXISTS(
+        SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_profile' AND COLUMN_NAME = 'avatar_url'
+    ), 'SELECT 1',
+        'ALTER TABLE user_profile ADD COLUMN avatar_url VARCHAR(512) NULL')
+);
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- User-submitted vocabulary proposals and their review history.
+CREATE TABLE IF NOT EXISTS vocabulary_contribution (
+    contribution_id BIGINT NOT NULL AUTO_INCREMENT,
+    submitter_user_id BIGINT NOT NULL,
+    submitter_user_name VARCHAR(64) DEFAULT NULL,
+    submission_type ENUM('new_word', 'correction') NOT NULL,
+    target_word VARCHAR(64) DEFAULT NULL,
+    word_form VARCHAR(64) NOT NULL,
+    phonetic JSON NOT NULL,
+    language_levels JSON NOT NULL,
+    word_type VARCHAR(32) NOT NULL,
+    detail JSON NOT NULL,
+    structure JSON DEFAULT NULL,
+    origin TEXT DEFAULT NULL,
+    status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    resubmission_count INT NOT NULL DEFAULT 0,
+    submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (contribution_id),
+    KEY idx_vocabulary_contribution_submitter_status (submitter_user_id, status, updated_at),
+    KEY idx_vocabulary_contribution_status_updated (status, updated_at),
+    KEY idx_vocabulary_contribution_word_form (word_form),
+    CONSTRAINT fk_vocabulary_contribution_submitter
+        FOREIGN KEY (submitter_user_id) REFERENCES user_profile (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS vocabulary_contribution_review (
+    review_id BIGINT NOT NULL AUTO_INCREMENT,
+    contribution_id BIGINT NOT NULL,
+    reviewer_user_id BIGINT NOT NULL,
+    reviewer_user_name VARCHAR(64) DEFAULT NULL,
+    decision ENUM('approved', 'rejected') NOT NULL,
+    note VARCHAR(300) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (review_id),
+    KEY idx_vocabulary_contribution_review_contribution (contribution_id, created_at),
+    KEY idx_vocabulary_contribution_review_reviewer (reviewer_user_id, created_at),
+    CONSTRAINT fk_vocabulary_contribution_review_contribution
+        FOREIGN KEY (contribution_id) REFERENCES vocabulary_contribution (contribution_id)
+        ON DELETE CASCADE,
+    CONSTRAINT fk_vocabulary_contribution_review_reviewer
+        FOREIGN KEY (reviewer_user_id) REFERENCES user_profile (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Idempotency log for daily WeChat customer-service replies.
+CREATE TABLE IF NOT EXISTS wechat_customer_service_reply_log (
+    reply_id BIGINT NOT NULL AUTO_INCREMENT,
+    open_id VARCHAR(64) NOT NULL,
+    reply_date DATE NOT NULL,
+    status ENUM('sending', 'sent', 'failed') NOT NULL DEFAULT 'sending',
+    claim_token CHAR(36) NOT NULL,
+    attempt_count INT NOT NULL DEFAULT 1,
+    last_error VARCHAR(500) NULL,
+    claimed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    sent_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (reply_id),
+    UNIQUE KEY uk_wechat_customer_service_reply_day (open_id, reply_date),
+    KEY idx_wechat_customer_service_reply_status (status, claimed_at),
+    KEY idx_wechat_customer_service_reply_date (reply_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SELECT 'after:matchmaking_ticket' AS table_name, COUNT(*) AS row_count FROM matchmaking_ticket;
 SELECT 'after:matchmaking_room' AS table_name, COUNT(*) AS row_count FROM matchmaking_room;
 SELECT 'after:friend_room' AS table_name, COUNT(*) AS row_count FROM friend_room;
 SELECT 'after:user_custom_training_word' AS table_name, COUNT(*) AS row_count FROM user_custom_training_word;
+SELECT 'after:user_custom_training_daily_reward' AS table_name, COUNT(*) AS row_count FROM user_custom_training_daily_reward;
+SELECT 'after:user_custom_training_today_word' AS table_name, COUNT(*) AS row_count FROM user_custom_training_today_word;
 SELECT 'after:user_mode_entry_event' AS table_name, COUNT(*) AS row_count FROM user_mode_entry_event;
 SELECT 'after:user_tutorial_state' AS table_name, COUNT(*) AS row_count FROM user_tutorial_state;
 SELECT 'after:remote_config_event' AS table_name, COUNT(*) AS row_count FROM remote_config_event;
+SELECT 'after:vocabulary_contribution' AS table_name, COUNT(*) AS row_count FROM vocabulary_contribution;
+SELECT 'after:vocabulary_contribution_review' AS table_name, COUNT(*) AS row_count FROM vocabulary_contribution_review;
+SELECT 'after:wechat_customer_service_reply_log' AS table_name, COUNT(*) AS row_count FROM wechat_customer_service_reply_log;
+
+-- Read-only verification of the additive profile columns.
+SELECT TABLE_NAME, COLUMN_NAME, IS_NULLABLE, COLUMN_TYPE
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'user_profile'
+  AND COLUMN_NAME IN ('wechat_nickname', 'avatar_url')
+ORDER BY COLUMN_NAME;

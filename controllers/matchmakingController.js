@@ -189,6 +189,9 @@ async function initializeMatchmakingSchema() {
                 "opponent_type", "opponent_user_id", "opponent_nickname", "matched_word",
                 "match_round_no"
             ],
+            user_online_presence: [
+                "user_id", "last_seen_at"
+            ],
             user_study_session_summary: [
                 "session_id", "user1_id", "user2_id", "word_id", "play_mode",
                 "match_ticket_id", "match_room_id", "match_round_no",

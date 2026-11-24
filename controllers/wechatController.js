@@ -153,6 +153,28 @@ async function sendCustomerServiceTextOncePerChinaDay(openid) {
 }
 
 module.exports = {
+    resolveWechatUserByLoginCode: async (loginCode) => {
+        if (typeof loginCode !== "string" || loginCode.trim().length < 1 || loginCode.length > 512) {
+            return null;
+        }
+
+        const response = await axios.get("https://api.weixin.qq.com/sns/jscode2session", {
+            params: {
+                appid: APPID,
+                secret: SECRET,
+                js_code: loginCode.trim(),
+                grant_type: "authorization_code"
+            },
+            timeout: 5000
+        });
+        const openid = response.data?.openid;
+        if (!openid) {
+            return null;
+        }
+
+        return userModel.findByOpenId(openid);
+    },
+
     login: async (req, res) => {
         const { login_code } = req.body;
 
