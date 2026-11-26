@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const controller = require("../controllers/studySessionController");
+const recommendation = require("../controllers/wordRecommendationController");
 
 router.get("/word", controller.getStudyWord);
 router.get("/word-search", controller.searchStudyWord);
@@ -11,5 +12,7 @@ router.post("/create", controller.createStudySession);
 
 // 完成 session（更新最终数据）
 router.post("/finish", controller.finishStudySession);
+router.post("/word-result", recommendation.wordResult);
+router.post("/word-group", recommendation.wordGroup);
 
 module.exports = router;

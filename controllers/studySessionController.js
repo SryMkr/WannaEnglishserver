@@ -336,6 +336,7 @@ function buildStudyWordPayload(baseRow, morphology) {
     const rawStructure = parseJsonField(baseRow.structure, []);
     const structure = normalizeStructureEntries(rawStructure, morphology);
     return {
+        word_id: Number(baseRow.word_id),
         word: baseRow.word_form,
         ipa: phonetic && typeof phonetic === "object" ? (phonetic.ipa || "") : "",
         meanings: parseJsonField(baseRow.detail, []),
@@ -557,7 +558,7 @@ async function loadStudyStatsOverview(userId) {
         `SELECT
              COUNT(*) AS total_learned_words
          FROM user_word_progress
-         WHERE user_id = ?`,
+         WHERE user_id = ? AND study_count > 0`,
         [userId]
     );
 

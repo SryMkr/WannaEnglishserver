@@ -80,15 +80,17 @@ function summarizePayload(payload) {
 app.use((req, res, next) => {
     const startTime = Date.now();
     const payload = req.method === "GET" ? req.query : req.body;
+    const privateStudyRequest = /^\/study-session\/(?:word-result|word-group)\/?$/i.test(req.path);
+    const requestUrl = privateStudyRequest ? req.path : req.originalUrl;
 
 	    console.log(
-	        `[${formatChinaIsoDateTime()}] -> ${req.method} ${req.originalUrl} payload=${summarizePayload(payload)}`
+	        `[${formatChinaIsoDateTime()}] -> ${req.method} ${requestUrl} payload=${privateStudyRequest ? "[redacted]" : summarizePayload(payload)}`
 	    );
 
     res.on("finish", () => {
         const duration = Date.now() - startTime;
 	        console.log(
-	            `[${formatChinaIsoDateTime()}] <- ${req.method} ${req.originalUrl} status=${res.statusCode} duration=${duration}ms`
+	            `[${formatChinaIsoDateTime()}] <- ${req.method} ${requestUrl} status=${res.statusCode} duration=${duration}ms`
 	        );
     });
 
