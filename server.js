@@ -14,6 +14,7 @@ const { formatChinaIsoDateTime } = require("./services/timeService");
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
+const host = process.env.HOST || "0.0.0.0";
 const requestJsonLimit = process.env.REQUEST_JSON_LIMIT || "256kb";
 const enableVerboseRequestLogs =
     process.env.ENABLE_VERBOSE_REQUEST_LOGS === "true" ||
@@ -144,8 +145,8 @@ async function startServer() {
     await tutorialStateController.ensureSchema();
     await remoteConfigService.ensureSchema();
 
-    app.listen(port, "0.0.0.0", () => {
-        console.log(`Server running at http://0.0.0.0:${port}`);
+    app.listen(port, host, () => {
+        console.log(`Server running at http://${host}:${port}`);
     });
 }
 
