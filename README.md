@@ -4,11 +4,16 @@
 
 ## 开发与发布分支
 
-- 日常功能在长期 `develop` 分支开发；新一轮开始前先同步 `main` 的新提交。需要并行开发时，才从 `develop` 创建短期 `codex/<功能名>`，验收后先合回 `develop`。
-- 测试后端 `/www/wwwroot/WannaEnglishserver-test` 只部署本轮验收的 `develop` 提交，连接服务器自己的 `forgeti_test`；正式后端 `/www/wwwroot/WannaEnglishserver` 只部署已合入 `main` 的提交。
-- 本机 main 后端使用 `3000` / `forgeti`；本机 develop worktree `/private/tmp/wannaenglish-develop/WannaEnglishserver` 使用 `3001` / `forgeti_test`。本机和服务器的 `forgeti_test` 是两套独立数据库，迁移需分别执行和核验。
-- `.env` 不提交。只因测试构建/运行而变化的环境配置不得混入功能提交；部署前检查目标 worktree 和服务器状态，保留现有用户改动。
-- 测试验收后才合入 `main`；正式服务不得直接跟踪 `develop` 或短期功能分支。正式部署和正式数据库变更按项目授权规则执行。
+- 日常功能在长期 `develop` 分支开发；新一轮开始前先将 `main` 的新提交同步到 `develop`。需要并行开发时才从 `develop` 创建短期 `codex/<功能名>`，验收后先合回 `develop`。
+- 测试后端 `/www/wwwroot/WannaEnglishserver-test` 部署本轮待验收的 `develop` 提交，连接服务器自己的 `forgeti_test`。正式后端 `/www/wwwroot/WannaEnglishserver` 只部署已合入 `main` 的提交，连接正式数据库。
+- 本机 main 后端使用 `3000` / `forgeti`；本机 develop worktree `/private/tmp/wannaenglish-develop/WannaEnglishserver` 使用 `3001` / `forgeti_test`。本机和服务器上的 `forgeti_test` 是不同数据库，迁移需分别执行和核验。
+- 功能必须先在测试后端/测试数据库验证，再合入 `main`。正式服务不得直接跟踪 `develop` 或短期功能分支。
+- `.env` 和仅用于本地测试的环境改动不进入功能提交。
+- 部署前先检查目标目录的 `git status`。不要覆盖、清理或提交服务器上的 `.env`、宝塔生成文件和其他未提交文件。
+- 仅修改 Node.js 代码且无需变更数据库时，不执行迁移。
+- Codex 可通过 SSH 别名 `baota` 同步已推送的 `develop` 待验收提交、按需安装依赖、重启测试后端、查看日志和核对 `forgeti_test`。
+- 数据库变更先读后写：先检查当前结构/数据和迁移影响，测试库先执行并复查。生产库迁移、写入或数据复制必须先备份、说明风险并取得明确确认。
+- 推送分支、创建/合并 PR、正式部署和生产数据库变更需用户明确授权；不得把计划中的操作描述为已执行。
 
 ## 一、项目位置
 
@@ -54,7 +59,7 @@ DB_USER=数据库用户名
 DB_PASSWORD=数据库密码
 ```
 
-以上示例用于 main。本机 develop 使用独立且不提交的 `.env`，设置 `PORT=3001`、`DB_NAME=forgeti_test`。不要用 main 的 `.env` 覆盖 develop，也不要把本机 `.env` 上传服务器。
+以上示例用于 main。本机 develop 使用独立且不提交的 `.env`，设置 `PORT=3001`、`DB_NAME=forgeti_test`。两个工作区各自保留配置，本机 `.env` 不上传服务器。
 
 如果项目使用到第三方服务，还需要按现有 .env 配置对应的服务密钥。
 
@@ -148,6 +153,26 @@ pm2 restart wanna-english-server
 ```
 
 如果没有改动 `package.json`，通常可以不执行 `npm install`。如果线上是宝塔文件上传方式，则上传最新代码后，在宝塔面板重启 Node 项目即可。
+
+### 测试实例
+
+develop 验收提交只部署到：
+
+```text
+/www/wwwroot/WannaEnglishserver-test
+```
+
+核对该实例 `.env` 指向 `forgeti_test`，确认目标分支后再更新和重启测试进程。不要用正式目录或正式数据库验证功能。
+
+### 正式实例
+
+正式实例只部署已审核合并到 `main` 的提交，目标目录为：
+
+```text
+/www/wwwroot/WannaEnglishserver
+```
+
+正式部署前确认提交/迁移范围并备份；部署后检查进程日志、健康接口及主要业务流程。
 
 更新后检查：
 
