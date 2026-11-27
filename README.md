@@ -5,12 +5,13 @@
 ## 开发与发布分支
 
 - `main` 是正式稳定分支，只部署到正式实例 `/www/wwwroot/WannaEnglishserver`，连接正式数据库。
-- 新功能从最新 `main` 创建 `codex/<功能名>` 分支；测试后端部署相同分支到 `/www/wwwroot/WannaEnglishserver-test`，连接独立的 `forgeti_test` 数据库。
-- Unity、后端、H5 同属一个功能时，在实际有改动的仓库使用同名分支。若某分支建立在另一未合并分支之上，合并时先合并依赖分支。
-- 功能必须先在测试后端/测试数据库验证，再通过 PR 合并到 `main`。正式服务不得直接跟踪功能分支。
+- 日常功能在长期 `develop` 分支开发；新一轮开始前先将 `main` 的新提交同步到 `develop`。需要并行开发时才从 `develop` 创建短期 `codex/<功能名>`，验收后先合回 `develop`。
+- 测试后端 `/www/wwwroot/WannaEnglishserver-test` 只部署本轮验收的 `develop` 提交，连接服务器自己的 `forgeti_test`；正式后端 `/www/wwwroot/WannaEnglishserver` 只部署已合入 `main` 的提交。
+- 本机 main 后端使用 `3000` / `forgeti`；本机 develop worktree `/private/tmp/wannaenglish-develop/WannaEnglishserver` 使用 `3001` / `forgeti_test`。本机和服务器上的 `forgeti_test` 是不同数据库，迁移需分别执行和核验。
+- 功能必须先在测试后端/测试数据库验证，再合入 `main`。正式服务不得直接跟踪 `develop` 或短期功能分支。
 - 部署前先检查目标目录的 `git status`。不要覆盖、清理或提交服务器上的 `.env`、宝塔生成文件和其他未提交文件。
 - 仅修改 Node.js 代码时不执行数据库迁移；仅测试数据库迁移先检查结构和数据范围，执行后复查。生产迁移必须备份、说明影响并获得用户确认。
-- Codex 已配置 SSH 别名 `baota`，可协助把已推送的功能分支同步到测试后端、按需安装依赖、重启并查看日志，也可核对 `forgeti_test`。远程操作仍须先查看服务器工作区和目标库，保留服务器已有改动。
+- Codex 已配置 SSH 别名 `baota`，可协助把已推送的 develop 验收提交同步到测试后端、按需安装依赖、重启并查看日志，也可核对 `forgeti_test`。远程操作仍须先查看服务器工作区和目标库，保留服务器已有改动。
 - 数据库变更先读后写：先检查当前结构/数据和迁移影响，测试库先执行并复查。生产库迁移、写入或数据复制必须先备份、说明风险并取得明确确认。
 - 推送分支、创建/合并 PR、正式部署和生产数据库变更需用户明确授权；不得把计划中的操作描述为已执行。
 
@@ -51,6 +52,8 @@ DB_NAME=forgeti
 DB_USER=数据库用户名
 DB_PASSWORD=数据库密码
 ```
+
+以上示例用于 main。本机 develop worktree 有独立且不提交的 `.env`，目标为 `PORT=3001`、`DB_NAME=forgeti_test`；不要把 develop 的 `.env` 复制覆盖 main 或服务器配置。
 
 如果项目使用到第三方服务，还需要按现有 .env 配置对应的服务密钥。
 
@@ -145,7 +148,7 @@ pm2 restart wanna-english-server
 
 ### 测试实例
 
-测试分支只部署到：
+develop 验收提交只部署到：
 
 ```text
 /www/wwwroot/WannaEnglishserver-test

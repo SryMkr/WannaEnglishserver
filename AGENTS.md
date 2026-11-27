@@ -6,16 +6,15 @@ These instructions apply only to this backend repository.
 
 - Local backend repository: `/Users/jianshuqiao/Applications/MiniGame/WannaEnglishserver`.
 - Production server directory: `/www/wwwroot/WannaEnglishserver`; production branch is `main`; production database is the existing live database.
-- Staging server directory: `/www/wwwroot/WannaEnglishserver-test`; staging branch is `codex/<feature>`; staging database is `forgeti_test`.
+- Staging server directory: `/www/wwwroot/WannaEnglishserver-test`; deploy only the accepted `develop` commit; staging database is `forgeti_test`.
 - The staging and production processes may share one host, but must remain separate processes, directories, environment files, domains, and databases.
 - Never read secrets into chat, commit `.env`, overwrite environment files, or treat a server-generated file as disposable.
 
 ## Branch Workflow
 
-- For a new independent feature, inspect repository status and create `codex/<short-feature-name>` from the latest `main`.
-- If the feature depends on another unmerged feature branch, state that dependency and merge in dependency order. Do not silently rebase unrelated user work.
-- Keep the same feature branch name across Unity/H5/backend repositories when the feature spans them; create a branch only in repositories that need changes.
-- Develop and verify on the feature branch. Deploy that branch only to the staging backend directory and staging database.
+- Use long-lived `develop` for normal development. Before a new development cycle, sync new `main` commits into `develop`, after checking and preserving all existing worktree changes.
+- Create a short-lived `codex/<short-feature-name>` from `develop` only when parallel independent work is needed; merge verified work back to `develop` first.
+- Develop and verify on `develop`. Deploy only the accepted `develop` commit to the staging backend directory and staging database.
 - Merge to `main` only after staging verification, normally through a PR. Do not push, create/merge a PR, or deploy production unless the user explicitly authorizes it.
 - Before any branch switch or deployment, inspect `git status --short --branch`; preserve all existing staged, unstaged, and untracked changes.
 
@@ -36,7 +35,7 @@ These instructions apply only to this backend repository.
 
 1. Confirm the requested target is staging or production. Default to staging; production needs explicit authorization.
 2. Inspect the local and remote branch/status. Do not deploy an unpushed branch by silently substituting another commit or copying over unrelated files.
-3. Ensure the intended commit is available to the server; fetch and switch only the staging checkout to the requested feature branch. Preserve pre-existing remote modifications and generated files.
+3. Ensure the intended commit is available to the server; fetch and switch only the staging checkout to the accepted `develop` commit. Preserve pre-existing remote modifications and generated files.
 4. Confirm the staging `.env` points to `forgeti_test` without displaying secret values. Apply an approved migration to staging only, install dependencies only if manifests/lockfile require it, restart the staging service, and inspect logs.
 5. Call the real staging HTTPS API and query the staging database read-only to confirm the result. Report branch/commit, service, DB target, and verification performed.
 6. For production, require reviewed `main`, backup, preflight checks, and explicit authorization before deployment or DB changes; verify logs, APIs, and actual DB afterward.
