@@ -2,21 +2,39 @@ const db = require("../config/db");
 const wechat = require("./wechatController");
 const { saveResult, buildWordGroup } = require("../services/wordRecommendationService");
 
+function resolveEditorUser(req, env = process.env) {
+    const id = Number(env.WORD_RECOMMENDATION_EDITOR_USER_ID);
+    const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+    if (env.NODE_ENV !== "development" || env.HOST !== "127.0.0.1" ||
+        !["localhost", "127.0.0.1", "::1"].includes(env.DB_HOST) ||
+        Number(env.DB_PORT) !== 3306 || env.DB_NAME !== "forgeti_test" ||
+        !loopback.includes(req.socket.remoteAddress) || req.hostname !== "127.0.0.1" ||
+        req.get("origin") || req.get("x-forwarded-for") || !Number.isSafeInteger(id) || id <= 0) {
+        return null;
+    }
+    return { user_id: id };
+}
+
 function createHandlers({ database = db, resolveUser = wechat.resolveWechatUserByLoginCode,
     enabled = () => process.env.ENABLE_DYNAMIC_WORD_RECOMMENDATION === "true" } = {}) {
     function authenticated(operation) {
         return async (req, res) => {
             if (!enabled()) return res.status(404).json({ success: false, message: "Not found" });
             const code = req.body?.login_code;
-            if (typeof code !== "string" || !code.trim() || code.length > 512) {
-                return res.status(401).json({ success: false, message: "WeChat login is required" });
-            }
             let user;
-            try {
-                user = await resolveUser(code);
-            } catch (error) {
-                console.warn("Word recommendation identity check failed", error.code || error.name);
-                return res.status(503).json({ success: false, message: "WeChat login unavailable" });
+            if (req.body?.editor_test === true) {
+                user = resolveEditorUser(req);
+                if (!user) return res.status(401).json({ success: false, message: "Editor test login is not enabled" });
+            } else {
+                if (typeof code !== "string" || !code.trim() || code.length > 512) {
+                    return res.status(401).json({ success: false, message: "WeChat login is required" });
+                }
+                try {
+                    user = await resolveUser(code);
+                } catch (error) {
+                    console.warn("Word recommendation identity check failed", error.code || error.name);
+                    return res.status(503).json({ success: false, message: "WeChat login unavailable" });
+                }
             }
             if (!user?.user_id) return res.status(401).json({ success: false, message: "Invalid WeChat login" });
 
@@ -39,4 +57,4 @@ function createHandlers({ database = db, resolveUser = wechat.resolveWechatUserB
     };
 }
 
-module.exports = { ...createHandlers(), createHandlers };
+module.exports = { ...createHandlers(), createHandlers, resolveEditorUser };

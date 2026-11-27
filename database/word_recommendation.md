@@ -1,10 +1,12 @@
 # 动态选词测试与上线说明
 
-首版只对登录后独立练习（`local_practice`）开放。默认关闭，完成增量迁移后才为测试服务设置 `ENABLE_DYNAMIC_WORD_RECOMMENDATION=true`。旧取词、Session 创建及结束接口维持原协议，取词响应增加 `word_id`。Unity 尚未接入下述新版请求。
+首版只对登录后独立练习（`local_practice`）开放。默认关闭，完成增量迁移后才为测试服务设置 `ENABLE_DYNAMIC_WORD_RECOMMENDATION=true`。旧取词、Session 创建及结束接口维持原协议，取词响应增加 `word_id`。
+
+Unity Editor 本地 `develop` 使用 `http://127.0.0.1:3001`，可以发送 `editor_test: true`。后端仅在 `NODE_ENV=development`、`HOST=127.0.0.1`、MySQL 连接本机 `3306/forgeti_test`，且显式设置 `WORD_RECOMMENDATION_EDITOR_USER_ID` 时接受本机直连。服务端使用配置好的测试账户（默认 Editor 调试账户为 `1002`），忽略请求指定的用户 ID。微信测试和正式服务不配置该变量。
 
 ## 接口
 
-两条接口的 JSON 请求各使用一枚新的微信 `login_code`，重试也要获取新码。服务端根据该码取用户，不信任提交的用户 ID。对局必须已经通过现有 `/study-session/create` 拿到 `session_id`，支持使用十进制字符串传输 ID。
+微信端两条接口的 JSON 请求各使用一枚新的微信 `login_code`，重试也要获取新码。服务端根据该码取用户，不信任提交的用户 ID。对局必须已经通过现有 `/study-session/create` 拿到 `session_id`，支持使用十进制字符串传输 ID。
 
 - `POST /study-session/word-result`：发送 `login_code`、`session_id`、`scoring_version: 1`、`end_reason`、`cells`。`end_reason` 取 `spelling_complete`、`player_health_zero`、`opponent_health_zero`、`abandoned` 或 `error`。`cells` 按目标词字母顺序，每格一项。返回 `{ success, result }`；重复请求返回该局第一次提交的结果。
 - `POST /study-session/word-group`：发送 `login_code`、`previous_session_id`（上一组实际末词的对局 ID）、`word_bank`（现有词库名称、别名或 `random`）。返回 `{ success, reference_word, words }`，`words` 按顺序包含七项，每项含 `word_id`、`word`、`source`、`similarity`、`recommendation_score` 和 `relation`。先取长期自选词及当日解锁词，各按保存顺序；然后从所选词库补齐。`PREVIOUS_SESSION_PENDING` 是可重试的 `409`；退出或异常结算不能作为组尾。

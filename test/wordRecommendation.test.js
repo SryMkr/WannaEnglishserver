@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const express = require("express");
-const { createHandlers } = require("../controllers/wordRecommendationController");
+const { createHandlers, resolveEditorUser } = require("../controllers/wordRecommendationController");
 const { evaluateWordResult, updateFamiliarity } = require("../services/wordFamiliarity");
 const { buildCatalog, chooseRankedWords, getSimilarity } = require("../services/wordSimilarity");
 const { buildPrefixes } = require("../database/scripts/build_word_similarity");
@@ -14,6 +14,24 @@ const place = letter => ({ type: "place", letter });
 const cell = (letter, owner, first_action = null, had_challenge_opportunity = false) =>
     ({ letter, owner, first_action, had_challenge_opportunity });
 const payload = (cells, end_reason = "spelling_complete") => ({ scoring_version: 1, end_reason, cells });
+
+test("editor identity is fixed and only available to direct local development requests", () => {
+    const env = { NODE_ENV: "development", HOST: "127.0.0.1", DB_HOST: "localhost",
+        DB_PORT: "3306", DB_NAME: "forgeti_test", WORD_RECOMMENDATION_EDITOR_USER_ID: "1002" };
+    const req = { socket: { remoteAddress: "127.0.0.1" }, hostname: "127.0.0.1",
+        get: () => undefined, body: { user_id: 123 } };
+    assert.deepEqual(resolveEditorUser(req, env), { user_id: 1002 });
+    for (const overrides of [
+        { NODE_ENV: "production" }, { NODE_ENV: undefined }, { HOST: "0.0.0.0" },
+        { DB_HOST: "server" }, { DB_PORT: "3307" }, { DB_NAME: "forgeti" },
+        { WORD_RECOMMENDATION_EDITOR_USER_ID: "" }
+    ]) assert.equal(resolveEditorUser(req, { ...env, ...overrides }), null);
+    for (const overrides of [
+        { hostname: "example.test" }, { socket: { remoteAddress: "192.168.1.2" } },
+        { get: name => name === "origin" ? "http://example.test" : undefined },
+        { get: name => name === "x-forwarded-for" ? "127.0.0.1" : undefined }
+    ]) assert.equal(resolveEditorUser({ ...req, ...overrides }, env), null);
+});
 
 test("scores each completed cell once and distinguishes a challenge opportunity", () => {
     const result = evaluateWordResult("abcdefghi", payload([

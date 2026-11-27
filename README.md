@@ -2,12 +2,26 @@
 
 这份文档用于日常维护 WannaEnglish 后端。后端是 Node.js 服务，主要负责用户数据、学习记录、匹配、好友房、自选词和排行榜等接口。
 
+## 开发与发布分支
+
+- 日常功能在长期 `develop` 分支开发；新一轮开始前先同步 `main` 的新提交。需要并行开发时，才从 `develop` 创建短期 `codex/<功能名>`，验收后先合回 `develop`。
+- 测试后端 `/www/wwwroot/WannaEnglishserver-test` 只部署本轮验收的 `develop` 提交，连接服务器自己的 `forgeti_test`；正式后端 `/www/wwwroot/WannaEnglishserver` 只部署已合入 `main` 的提交。
+- 本机 main 后端使用 `3000` / `forgeti`；本机 develop worktree `/private/tmp/wannaenglish-develop/WannaEnglishserver` 使用 `3001` / `forgeti_test`。本机和服务器的 `forgeti_test` 是两套独立数据库，迁移需分别执行和核验。
+- `.env` 不提交。只因测试构建/运行而变化的环境配置不得混入功能提交；部署前检查目标 worktree 和服务器状态，保留现有用户改动。
+- 测试验收后才合入 `main`；正式服务不得直接跟踪 `develop` 或短期功能分支。正式部署和正式数据库变更按项目授权规则执行。
+
 ## 一、项目位置
 
-本地后端目录：
+本地 main 后端目录：
 
 ```text
 /Users/jianshuqiao/Applications/MiniGame/WannaEnglishserver
+```
+
+本地 develop 后端目录：
+
+```text
+/private/tmp/wannaenglish-develop/WannaEnglishserver
 ```
 
 线上一般部署在宝塔的网站目录下。以下命令都需要先进入后端项目目录再执行。
@@ -40,6 +54,8 @@ DB_USER=数据库用户名
 DB_PASSWORD=数据库密码
 ```
 
+以上示例用于 main。本机 develop 使用独立且不提交的 `.env`，设置 `PORT=3001`、`DB_NAME=forgeti_test`。不要用 main 的 `.env` 覆盖 develop，也不要把本机 `.env` 上传服务器。
+
 如果项目使用到第三方服务，还需要按现有 .env 配置对应的服务密钥。
 
 ### 4. 初始化或更新数据库
@@ -61,28 +77,30 @@ suffix_code
 language_level_code
 ```
 
-执行方式：
+本机或服务器测试库迁移必须明确指定对应目标。develop 本机测试库示例：
 
 ```bash
-mysql -u 数据库用户名 -p forgeti < database/backend_feature_migration.sql
+mysql -u 数据库用户名 -p forgeti_test < database/backend_feature_migration.sql
 ```
 
-输入数据库密码后等待执行完成，再确认服务可以正常启动。
+服务器上的 `forgeti_test` 是另一套数据库，需在部署前检查后单独执行和复查。不得将此命令改为正式库后直接执行。
 
 ## 三、日常启动和停止
 
 ### 本地启动
 
 ```bash
-cd /Users/jianshuqiao/Applications/MiniGame/WannaEnglishserver
+cd /private/tmp/wannaenglish-develop/WannaEnglishserver
 npm start
 ```
 
-默认端口是 `3000`。看到下面类似日志表示服务已启动：
+develop `.env` 应配置 `PORT=3001`、`DB_NAME=forgeti_test`。看到下面类似日志表示服务已启动：
 
 ```text
-Server running at http://0.0.0.0:3000
+Server running at http://0.0.0.0:3001
 ```
+
+本机 main 后端仍从 `/Users/jianshuqiao/Applications/MiniGame/WannaEnglishserver` 启动，使用 `3000` / `forgeti`。启动前核对当前目录和 `.env` 的目标库。
 
 开发时需要修改代码后自动重启，可以使用：
 
