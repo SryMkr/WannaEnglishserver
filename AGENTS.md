@@ -34,11 +34,34 @@ These instructions apply only to this backend repository.
 ## Remote Sync Procedure
 
 1. Confirm the requested target is staging or production. Default to staging; production needs explicit authorization.
-2. Inspect the local and remote branch/status. Do not deploy an unpushed branch by silently substituting another commit or copying over unrelated files.
-3. Ensure the intended commit is available to the server; fetch and switch only the staging checkout to the accepted `develop` commit. Preserve pre-existing remote modifications and generated files.
-4. Confirm the staging `.env` points to `forgeti_test` without displaying secret values. Apply an approved migration to staging only, install dependencies only if manifests/lockfile require it, restart the staging service, and inspect logs.
-5. Call the real staging HTTPS API and query the staging database read-only to confirm the result. Report branch/commit, service, DB target, and verification performed.
-6. For production, require reviewed `main`, backup, preflight checks, and explicit authorization before deployment or DB changes; verify logs, APIs, and actual DB afterward.
+2. Check that the local `develop` worktree is on the intended commit and has no uncommitted feature changes. Push it explicitly with `git push origin develop`; never substitute `main`.
+3. Inspect the staging checkout as owner `www` before changing it:
+
+   ```bash
+   sudo -u www git -C /www/wwwroot/WannaEnglishserver-test status --short --branch
+   sudo -u www git -C /www/wwwroot/WannaEnglishserver-test rev-parse --short HEAD
+   sudo -u www git -C /www/wwwroot/WannaEnglishserver-test fetch origin develop
+   ```
+
+   Verify the fetched SHA and compare remote modified/untracked paths with the incoming commit. If paths overlap or safety is unclear, stop and report. Never stash, reset, clean, overwrite, or commit existing server changes.
+
+4. Confirm the staging `.env` and selected database both point to `forgeti_test` without displaying secrets. Read the migration from the fetched commit. Inspect target schema, indexes, row counts and affected data. Explain the exact impact and recovery plan and get explicit confirmation for schema changes, overwrites, bulk updates, backfills or cache batch inserts. Apply and verify any required migration before updating the worktree or activating the feature.
+5. Update the staging checkout only by fast-forward:
+
+   ```bash
+   sudo -u www git -C /www/wwwroot/WannaEnglishserver-test merge --ff-only origin/develop
+   ```
+
+   Evaluate dependency installation only when the manifests or lockfile change. Preserve unrelated server changes to the lockfile. Verify `WannaEnglishserver_test` has loaded the selected commit and feature flags, restarting only that project if needed.
+6. Check the startup log, real staging HTTPS API and relevant database state. Report the `develop` SHA, service, database target, migration, feature flags and verification performed.
+
+## Production Release
+
+1. Verify the reviewed backend `main` commit against the accepted staging release and identify the exact SHA. Before applying changes, inspect `ForgetiServer`, its PID, cwd and listener, and the branch, HEAD and worktree at `/www/wwwroot/WannaEnglishserver`. Confirm `DB_NAME=forgeti` in the project `.env` and verify the database selected by the connection without exposing credentials. Check production's incoming changes for dependencies, migrations, feature flags and conflicts with existing server files.
+2. After release authorization, push the selected `main` commit to `origin/main` and fetch it on Baota as the checkout owner (`www`). If the server cannot reach GitHub, a Git bundle may transfer that same authorized `main` commit over `ssh baota`. Verify the bundle, its prerequisites and the expected SHA before importing the ref. In both cases verify the target SHA and ancestry before any `git merge --ff-only`. Stop if the checkout has diverged or incoming changes overlap existing server files.
+3. If a migration is needed, verify it was exercised on `forgeti_test`. Inspect the production schema and affected rows, explain the impact and recovery plan, and get authorization for the migration. Verify the backup and its target before applying the approved SQL from the selected commit. Recheck columns, indexes and relevant data afterward. Cache fills and backfills are separate operations. Complete required compatible migrations before new code or flags that depend on them can take effect, including during automatic restarts.
+4. Fast-forward the production checkout to the verified SHA. Evaluate dependency installation only when the manifests or lockfile change. Apply only the approved feature flag changes and preserve unrelated `.env` settings. Verify whether the current supervisor already restarted `ForgetiServer` with the intended configuration. Otherwise restart that project through its configured supervisor. Check PID, cwd, listener and startup logs, then verify the real HTTPS API and a representative legacy endpoint.
+5. Record `main` and the running SHA, the DB target, migration, backup and feature flag status, and the exact verification performed. An unauthenticated `401` for a login-required endpoint verifies the route and auth response. Verify the authenticated behavior separately. A read-only service check against `forgeti` can confirm selection behavior without writing user data. Record a WeChat login and request as pending until exercised in the actual client.
 
 ## Validation
 

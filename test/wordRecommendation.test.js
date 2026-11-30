@@ -19,19 +19,29 @@ const payload = (cells, end_reason = "spelling_complete") => ({ scoring_version:
 test("editor identity is fixed and only available to direct local development requests", () => {
     const env = { NODE_ENV: "development", HOST: "127.0.0.1", DB_HOST: "localhost",
         DB_PORT: "3306", DB_NAME: "forgeti_test", WORD_RECOMMENDATION_EDITOR_USER_ID: "1002" };
-    const req = { socket: { remoteAddress: "127.0.0.1" }, hostname: "127.0.0.1",
+    const req = { socket: { remoteAddress: "127.0.0.1", localPort: 3000 }, hostname: "127.0.0.1",
         get: () => undefined, body: { user_id: 123 } };
+    const localMainEnv = { ...env, DB_NAME: "forgeti", WORD_RECOMMENDATION_EDITOR_LOCAL_MAIN: "true" };
     assert.deepEqual(resolveEditorUser(req, env), { user_id: 1002 });
+    assert.deepEqual(resolveEditorUser(req, localMainEnv), { user_id: 1002 });
+    assert.equal(resolveEditorUser(req, { ...localMainEnv, WORD_RECOMMENDATION_EDITOR_LOCAL_MAIN: undefined }), null);
+    assert.equal(resolveEditorUser({ ...req, socket: { ...req.socket, localPort: 3001 } }, localMainEnv), null);
     for (const overrides of [
         { NODE_ENV: "production" }, { NODE_ENV: undefined }, { HOST: "0.0.0.0" },
-        { DB_HOST: "server" }, { DB_PORT: "3307" }, { DB_NAME: "forgeti" },
+        { DB_HOST: "server" }, { DB_PORT: "3307" }, { DB_NAME: "other" },
         { WORD_RECOMMENDATION_EDITOR_USER_ID: "" }
-    ]) assert.equal(resolveEditorUser(req, { ...env, ...overrides }), null);
+    ]) {
+        assert.equal(resolveEditorUser(req, { ...env, ...overrides }), null);
+        assert.equal(resolveEditorUser(req, { ...localMainEnv, ...overrides }), null);
+    }
     for (const overrides of [
-        { hostname: "example.test" }, { socket: { remoteAddress: "192.168.1.2" } },
+        { hostname: "example.test" }, { socket: { ...req.socket, remoteAddress: "192.168.1.2" } },
         { get: name => name === "origin" ? "http://example.test" : undefined },
         { get: name => name === "x-forwarded-for" ? "127.0.0.1" : undefined }
-    ]) assert.equal(resolveEditorUser({ ...req, ...overrides }, env), null);
+    ]) {
+        assert.equal(resolveEditorUser({ ...req, ...overrides }, env), null);
+        assert.equal(resolveEditorUser({ ...req, ...overrides }, localMainEnv), null);
+    }
 });
 
 test("scores each completed cell once and distinguishes a challenge opportunity", () => {

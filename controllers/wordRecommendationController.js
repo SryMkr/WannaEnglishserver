@@ -5,9 +5,11 @@ const { saveResult, buildWordGroup, buildStarterWordGroup } = require("../servic
 function resolveEditorUser(req, env = process.env) {
     const id = Number(env.WORD_RECOMMENDATION_EDITOR_USER_ID);
     const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+    const localMain = env.DB_NAME === "forgeti" &&
+        env.WORD_RECOMMENDATION_EDITOR_LOCAL_MAIN === "true" && req.socket.localPort === 3000;
     if (env.NODE_ENV !== "development" || env.HOST !== "127.0.0.1" ||
         !["localhost", "127.0.0.1", "::1"].includes(env.DB_HOST) ||
-        Number(env.DB_PORT) !== 3306 || env.DB_NAME !== "forgeti_test" ||
+        Number(env.DB_PORT) !== 3306 || (env.DB_NAME !== "forgeti_test" && !localMain) ||
         !loopback.includes(req.socket.remoteAddress) || req.hostname !== "127.0.0.1" ||
         req.get("origin") || req.get("x-forwarded-for") || !Number.isSafeInteger(id) || id <= 0) {
         return null;
