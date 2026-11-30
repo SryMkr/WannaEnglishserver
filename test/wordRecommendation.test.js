@@ -4,6 +4,7 @@ const express = require("express");
 const { createHandlers, resolveEditorUser } = require("../controllers/wordRecommendationController");
 const { evaluateWordResult, updateFamiliarity } = require("../services/wordFamiliarity");
 const { buildCatalog, chooseRankedWords, getSimilarity } = require("../services/wordSimilarity");
+const { buildStarterWordGroup } = require("../services/wordRecommendationService");
 const { buildPrefixes } = require("../database/scripts/build_word_similarity");
 
 const independent = (id, word, banks = [1]) => ({
@@ -129,6 +130,9 @@ function fixtureDatabase() {
     let pending = Promise.resolve();
     let updates = 0;
     async function execute(query, args = []) {
+        if (query.includes("SELECT 1 FROM user_study_session_summary")) {
+            return [Number(args[0]) === 7 ? [{ existing: 1 }] : []];
+        }
         if (query.includes("FROM user_study_session_summary")) {
             const session = Number(args[1]) === 7 ? sessions.get(args[0]) : null;
             return [session ? [session] : []];
@@ -183,6 +187,35 @@ function fixtureDatabase() {
     };
 }
 
+test("starter slots draw from the selected bank and expand their length limits", async () => {
+    const vocabulary = ["cat", "play", "CAT", "bye", "apple", "train", "world", "planet",
+        "forest", "orange", "extra-long", "sun", "elephant", "wonderful", "explanation", "at"]
+        .map((word, i) => independent(i + 1, word, i === 11 ? [2] : [1]));
+    let includePriority = false;
+    const db = {
+        async execute(sql) {
+            if (sql.includes("SELECT 1 FROM user_study_session_summary")) return [[]];
+            if (sql.includes("FROM vocabulary")) return [vocabulary];
+            if (sql.includes("user_custom_training_today_word")) return [includePriority ? [{ word_id: 13 }, { word_id: 3 }] : []];
+            if (sql.includes("user_custom_training_word")) return [includePriority ? [{ word_id: 14 }, { word_id: 1 }] : []];
+            throw new Error(`Unexpected SQL: ${sql}`);
+        }
+    };
+    async function words() {
+        return (await buildStarterWordGroup(db, 7, { word_bank: "primary" }, () => 0.999)).words;
+    }
+    assert.deepEqual((await words()).map(row => row.word.length), [3, 4, 5, 5, 5, 6, 6]);
+    includePriority = true;
+    assert.deepEqual((await words()).map(row => row.word), ["wonderful", "cat", "elephant", "world", "train", "orange", "forest"]);
+    includePriority = false;
+    vocabulary.splice(0, vocabulary.length, ...["melon", "planet", "elephant", "beautiful", "at", "impossible",
+        "excellent", "non-word"].map((word, i) => independent(i + 1, word)));
+    assert.deepEqual((await words()).map(row => row.word.length), [5, 6, 2, 8, 9, 9, 10]);
+    vocabulary.pop();
+    vocabulary.pop();
+    await assert.rejects(words(), { code: "INSUFFICIENT_WORDS" });
+});
+
 test("HTTP contract: auth, exactly-once settlement, two anchored groups, and bank filtering", async t => {
     const database = fixtureDatabase();
     let active = false;
@@ -194,6 +227,7 @@ test("HTTP contract: auth, exactly-once settlement, two anchored groups, and ban
     app.use(express.json());
     app.post("/study-session/word-result", handlers.wordResult);
     app.post("/study-session/word-group", handlers.wordGroup);
+    app.post("/study-session/starter-word-group", handlers.starterWordGroup);
     const server = app.listen(0, "127.0.0.1");
     t.after(() => new Promise(resolve => server.close(resolve)));
     await new Promise(resolve => server.once("listening", resolve));
@@ -205,7 +239,16 @@ test("HTTP contract: auth, exactly-once settlement, two anchored groups, and ban
     }
     const group = { login_code: "fixture", previous_session_id: "40", word_bank: "primary" };
     assert.equal((await post("word-group", group)).status, 404);
+    assert.equal((await post("starter-word-group", group)).status, 404);
     active = true;
+    assert.equal((await post("starter-word-group", { word_bank: "primary" })).status, 401);
+    assert.deepEqual((await post("starter-word-group", group)).body, { success: true, eligible: false });
+    const starter = await post("starter-word-group", { ...group, login_code: "other", user_id: 7 });
+    assert.equal(starter.status, 200);
+    assert.equal(starter.body.eligible, true);
+    assert.deepEqual(starter.body.words.slice(0, 3).map(row => row.word), ["work", "book", "day"]);
+    assert.equal(new Set(starter.body.words.map(row => row.word)).size, 7);
+    assert.ok(starter.body.words.every(row => row.word !== "never"));
     assert.equal((await post("word-group", { ...group, login_code: "invalid" })).status, 401);
     assert.equal((await post("word-group", { ...group, login_code: "other" })).status, 404);
     assert.equal((await post("word-group", group)).body.code, "PREVIOUS_SESSION_PENDING");

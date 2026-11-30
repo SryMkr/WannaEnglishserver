@@ -14,5 +14,6 @@ router.post("/create", controller.createStudySession);
 router.post("/finish", controller.finishStudySession);
 router.post("/word-result", recommendation.wordResult);
 router.post("/word-group", recommendation.wordGroup);
+router.post("/starter-word-group", recommendation.starterWordGroup);
 
 module.exports = router;

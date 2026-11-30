@@ -1,6 +1,6 @@
 const db = require("../config/db");
 const wechat = require("./wechatController");
-const { saveResult, buildWordGroup } = require("../services/wordRecommendationService");
+const { saveResult, buildWordGroup, buildStarterWordGroup } = require("../services/wordRecommendationService");
 
 function resolveEditorUser(req, env = process.env) {
     const id = Number(env.WORD_RECOMMENDATION_EDITOR_USER_ID);
@@ -53,7 +53,8 @@ function createHandlers({ database = db, resolveUser = wechat.resolveWechatUserB
 
     return {
         wordResult: authenticated(async (...args) => ({ result: await saveResult(...args) })),
-        wordGroup: authenticated(buildWordGroup)
+        wordGroup: authenticated(buildWordGroup),
+        starterWordGroup: authenticated(buildStarterWordGroup)
     };
 }
 

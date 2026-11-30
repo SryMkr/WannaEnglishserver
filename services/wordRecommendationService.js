@@ -4,6 +4,7 @@ const { getWordBankLevelCode, normalizeWordBank } = require("./wordBankService")
 const { formatChinaDate } = require("./timeService");
 
 const GROUP_SIZE = 7;
+const STARTER_MAX_LENGTHS = [4, 4, 5, 5, 5, 6, 6];
 
 function fail(statusCode, message, code) {
     throw Object.assign(new Error(message), { statusCode, code });
@@ -141,6 +142,60 @@ async function loadCache(db, version, anchor, bank) {
     }
 }
 
+async function buildStarterWordGroup(db, userId, payload, random = Math.random) {
+    const bank = bankCode(payload.word_bank);
+    const [history] = await db.execute(
+        `SELECT 1 FROM user_study_session_summary
+         WHERE user1_id = ? AND play_mode = 'local_practice' LIMIT 1`,
+        [userId]
+    );
+    if (history.length) return { eligible: false };
+
+    const [catalog, priorityRows] = await Promise.all([
+        loadCatalog(db),
+        loadPriorityWords(db, userId)
+    ]);
+    const words = [];
+    const selected = new Set();
+    function add(entry, source) {
+        selected.add(entry.word);
+        words.push({ word_id: entry.id, word: entry.word, source });
+    }
+    for (const { word_id: id } of priorityRows) {
+        const entry = catalog.byId.get(Number(id));
+        if (entry && !selected.has(entry.word)) add(entry, "custom");
+        if (words.length === GROUP_SIZE) return { eligible: true, words };
+    }
+
+    const candidates = new Map();
+    for (const entry of catalog.entries) {
+        if ((!bank || entry.banks.includes(bank)) && /^[a-z]+$/.test(entry.word) &&
+            !selected.has(entry.word) && !candidates.has(entry.word)) {
+            candidates.set(entry.word, entry);
+        }
+    }
+    while (words.length < GROUP_SIZE) {
+        let bestRank = Infinity;
+        let pool = [];
+        const limit = STARTER_MAX_LENGTHS[words.length];
+        for (const entry of candidates.values()) {
+            const length = entry.word.length;
+            // Exhaust the 3-6 letter range before considering the shortest remaining words.
+            const rank = length >= 3 && length <= 6 ? Math.max(limit, length) : 7 + length;
+            if (rank < bestRank) {
+                bestRank = rank;
+                pool = [];
+            }
+            if (rank === bestRank) pool.push(entry);
+        }
+        if (!pool.length) fail(409, "Not enough distinct words in this bank", "INSUFFICIENT_WORDS");
+        const entry = pool[Math.floor(random() * pool.length)];
+        candidates.delete(entry.word);
+        add(entry, "random");
+    }
+    return { eligible: true, words };
+}
+
 async function buildWordGroup(db, userId, payload, random = Math.random) {
     const id = sessionId(payload.previous_session_id);
     const bank = bankCode(payload.word_bank);
@@ -185,4 +240,4 @@ async function buildWordGroup(db, userId, payload, random = Math.random) {
     };
 }
 
-module.exports = { saveResult, buildWordGroup, loadCatalog };
+module.exports = { saveResult, buildWordGroup, buildStarterWordGroup, loadCatalog };

@@ -81,7 +81,7 @@ function summarizePayload(payload) {
 app.use((req, res, next) => {
     const startTime = Date.now();
     const payload = req.method === "GET" ? req.query : req.body;
-    const privateStudyRequest = /^\/study-session\/(?:word-result|word-group)\/?$/i.test(req.path);
+    const privateStudyRequest = /^\/study-session\/(?:word-result|word-group|starter-word-group)\/?$/i.test(req.path);
     const requestUrl = privateStudyRequest ? req.path : req.originalUrl;
 
 	    console.log(
