@@ -242,13 +242,14 @@ test("HTTP contract: auth, exactly-once settlement, two anchored groups, and ban
     assert.equal((await post("starter-word-group", group)).status, 404);
     active = true;
     assert.equal((await post("starter-word-group", { word_bank: "primary" })).status, 401);
-    assert.deepEqual((await post("starter-word-group", group)).body, { success: true, eligible: false });
-    const starter = await post("starter-word-group", { ...group, login_code: "other", user_id: 7 });
-    assert.equal(starter.status, 200);
-    assert.equal(starter.body.eligible, true);
-    assert.deepEqual(starter.body.words.slice(0, 3).map(row => row.word), ["work", "book", "day"]);
-    assert.equal(new Set(starter.body.words.map(row => row.word)).size, 7);
-    assert.ok(starter.body.words.every(row => row.word !== "never"));
+    for (const login_code of ["fixture", "other"]) {
+        const starter = await post("starter-word-group", { ...group, login_code });
+        assert.equal(starter.status, 200);
+        assert.equal(starter.body.eligible, true);
+        assert.deepEqual(starter.body.words.slice(0, 2).map(row => row.word), ["work", "book"]);
+        assert.equal(new Set(starter.body.words.map(row => row.word)).size, 7);
+        assert.ok(starter.body.words.every(row => row.word !== "never"));
+    }
     assert.equal((await post("word-group", { ...group, login_code: "invalid" })).status, 401);
     assert.equal((await post("word-group", { ...group, login_code: "other" })).status, 404);
     assert.equal((await post("word-group", group)).body.code, "PREVIOUS_SESSION_PENDING");

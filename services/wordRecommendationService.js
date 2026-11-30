@@ -144,13 +144,6 @@ async function loadCache(db, version, anchor, bank) {
 
 async function buildStarterWordGroup(db, userId, payload, random = Math.random) {
     const bank = bankCode(payload.word_bank);
-    const [history] = await db.execute(
-        `SELECT 1 FROM user_study_session_summary
-         WHERE user1_id = ? AND play_mode = 'local_practice' LIMIT 1`,
-        [userId]
-    );
-    if (history.length) return { eligible: false };
-
     const [catalog, priorityRows] = await Promise.all([
         loadCatalog(db),
         loadPriorityWords(db, userId)
