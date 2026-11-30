@@ -125,6 +125,17 @@ async function loadPriorityWords(db, userId) {
     return [...longTerm, ...today];
 }
 
+async function loadFamiliarity(db, userId) {
+    const [rows] = await db.execute(
+        "SELECT word_id, word_proficiency FROM user_word_progress WHERE user_id = ? AND familiarity_sample_count > 0",
+        [userId]
+    );
+    return new Map(rows.map(row => [
+        Number(row.word_id),
+        Math.min(1, Math.max(0, Number(row.word_proficiency)))
+    ]));
+}
+
 async function loadCache(db, version, anchor, bank) {
     try {
         const [rows] = await db.execute(
@@ -144,49 +155,63 @@ async function loadCache(db, version, anchor, bank) {
 
 async function buildStarterWordGroup(db, userId, payload, random = Math.random) {
     const bank = bankCode(payload.word_bank);
-    const [catalog, priorityRows] = await Promise.all([
+    const [catalog, priorityRows, familiarity] = await Promise.all([
         loadCatalog(db),
-        loadPriorityWords(db, userId)
+        loadPriorityWords(db, userId),
+        loadFamiliarity(db, userId)
     ]);
+    const bankCandidates = catalog.entries.filter(entry =>
+        (!bank || entry.banks.includes(bank)) && /^[a-z]+$/.test(entry.word)
+    );
+    const shortAnchors = bankCandidates.filter(entry => entry.word.length >= 3 &&
+        entry.word.length <= STARTER_MAX_LENGTHS[0]);
+    const anchorPool = shortAnchors.length ? shortAnchors
+        : bankCandidates.filter(entry => entry.word.length >= 3 && entry.word.length <= 6);
+    const fallbackAnchorPool = anchorPool.length ? anchorPool : bankCandidates
+        .filter(entry => entry.word.length === Math.min(...bankCandidates.map(item => item.word.length)));
+    if (!fallbackAnchorPool.length) fail(409, "No eligible words in this bank", "INSUFFICIENT_WORDS");
+
     const words = [];
     const selected = new Set();
+    const excluded = new Set();
     function add(entry, source) {
         selected.add(entry.word);
+        excluded.add(entry.id);
         words.push({ word_id: entry.id, word: entry.word, source });
     }
+    const anchor = fallbackAnchorPool[Math.floor(random() * fallbackAnchorPool.length)];
+    add(anchor, "random");
+
     for (const { word_id: id } of priorityRows) {
         const entry = catalog.byId.get(Number(id));
         if (entry && !selected.has(entry.word)) add(entry, "custom");
         if (words.length === GROUP_SIZE) return { eligible: true, words };
     }
 
-    const candidates = new Map();
-    for (const entry of catalog.entries) {
-        if ((!bank || entry.banks.includes(bank)) && /^[a-z]+$/.test(entry.word) &&
-            !selected.has(entry.word) && !candidates.has(entry.word)) {
-            candidates.set(entry.word, entry);
-        }
-    }
+    const cache = await loadCache(db, catalog.version, anchor, bank);
     while (words.length < GROUP_SIZE) {
-        let bestRank = Infinity;
-        let pool = [];
         const limit = STARTER_MAX_LENGTHS[words.length];
-        for (const entry of candidates.values()) {
-            const length = entry.word.length;
-            // Exhaust the 3-6 letter range before considering the shortest remaining words.
-            const rank = length >= 3 && length <= 6 ? Math.max(limit, length) : 7 + length;
-            if (rank < bestRank) {
-                bestRank = rank;
-                pool = [];
-            }
-            if (rank === bestRank) pool.push(entry);
+        const remaining = bankCandidates.filter(entry => !selected.has(entry.word));
+        let candidates = remaining.filter(entry => entry.word.length >= 3 && entry.word.length <= limit);
+        if (!candidates.length && limit < 6)
+            candidates = remaining.filter(entry => entry.word.length >= 3 && entry.word.length <= 6);
+        if (!candidates.length && remaining.length) {
+            const shortestLength = Math.min(...remaining.map(entry => entry.word.length));
+            candidates = remaining.filter(entry => entry.word.length === shortestLength);
         }
-        if (!pool.length) fail(409, "Not enough distinct words in this bank", "INSUFFICIENT_WORDS");
-        const entry = pool[Math.floor(random() * pool.length)];
-        candidates.delete(entry.word);
-        add(entry, "random");
+        const [recommended] = chooseRankedWords({
+            anchor, candidates, excluded, familiarity, cache, count: 1, random
+        });
+        if (!recommended) fail(409, "Not enough distinct words in this bank", "INSUFFICIENT_WORDS");
+        add(catalog.byId.get(recommended.id), recommended.fallback ? "random" : "recommended");
+        words[words.length - 1] = {
+            ...words[words.length - 1],
+            relation: recommended.relation,
+            similarity: recommended.s,
+            recommendation_score: recommended.score
+        };
     }
-    return { eligible: true, words };
+    return { eligible: true, reference_word: { word_id: anchor.id, word: anchor.word }, words };
 }
 
 async function buildWordGroup(db, userId, payload, random = Math.random) {
@@ -197,13 +222,10 @@ async function buildWordGroup(db, userId, payload, random = Math.random) {
     if (!previous) fail(409, "Previous session is not settled", "PREVIOUS_SESSION_PENDING");
     if (!previous.can_anchor_group) fail(409, "Previous session did not complete", "PREVIOUS_SESSION_NOT_COMPLETED");
 
-    const [catalog, priorityRows, [progress]] = await Promise.all([
+    const [catalog, priorityRows, familiarity] = await Promise.all([
         loadCatalog(db),
         loadPriorityWords(db, userId),
-        db.execute(
-            "SELECT word_id, word_proficiency FROM user_word_progress WHERE user_id = ? AND familiarity_sample_count > 0",
-            [userId]
-        )
+        loadFamiliarity(db, userId)
     ]);
     const anchor = catalog.byId.get(Number(session.word_id));
     if (!anchor) fail(409, "Previous word is unavailable");
@@ -218,7 +240,6 @@ async function buildWordGroup(db, userId, payload, random = Math.random) {
     }
     const count = GROUP_SIZE - priority.length;
     const candidates = bank ? catalog.entries.filter(entry => entry.banks.includes(bank)) : catalog.entries;
-    const familiarity = new Map(progress.map(row => [Number(row.word_id), Math.min(1, Math.max(0, Number(row.word_proficiency)))]));
     const cache = count ? await loadCache(db, catalog.version, anchor, bank) : [];
     const recommended = chooseRankedWords({ anchor, candidates, excluded, familiarity, cache, count, random });
     if (priority.length + recommended.length < GROUP_SIZE) fail(409, "Not enough distinct words in this bank", "INSUFFICIENT_WORDS");

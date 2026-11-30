@@ -189,7 +189,7 @@ function fixtureDatabase() {
 
 test("starter slots draw from the selected bank and expand their length limits", async () => {
     const vocabulary = ["cat", "play", "CAT", "bye", "apple", "train", "world", "planet",
-        "forest", "orange", "extra-long", "sun", "elephant", "wonderful", "explanation", "at"]
+        "forest", "orange", "extra-long", "sun", "elephant", "wonderful", "explanation", "at", "bat"]
         .map((word, i) => independent(i + 1, word, i === 11 ? [2] : [1]));
     let includePriority = false;
     const db = {
@@ -198,19 +198,44 @@ test("starter slots draw from the selected bank and expand their length limits",
             if (sql.includes("FROM vocabulary")) return [vocabulary];
             if (sql.includes("user_custom_training_today_word")) return [includePriority ? [{ word_id: 13 }, { word_id: 3 }] : []];
             if (sql.includes("user_custom_training_word")) return [includePriority ? [{ word_id: 14 }, { word_id: 1 }] : []];
+            if (sql.includes("familiarity_sample_count > 0")) return [[]];
+            if (sql.includes("FROM word_similarity")) return [[]];
             throw new Error(`Unexpected SQL: ${sql}`);
         }
     };
-    async function words() {
-        return (await buildStarterWordGroup(db, 7, { word_bank: "primary" }, () => 0.999)).words;
+    async function words(random = () => 0) {
+        return (await buildStarterWordGroup(db, 7, { word_bank: "primary" }, random)).words;
     }
-    assert.deepEqual((await words()).map(row => row.word.length), [3, 4, 5, 5, 5, 6, 6]);
+    const starter = await words();
+    assert.equal(starter[0].word, "cat");
+    assert.equal(starter[0].source, "random");
+    assert.ok(starter[0].word.length <= 4);
+    const anchor = buildCatalog(vocabulary).byId.get(starter[0].word_id);
+    const firstCandidatePool = buildCatalog(vocabulary).entries.filter(entry =>
+        entry.banks.includes(1) && entry.word.length >= 3 && entry.word.length <= 4 &&
+        entry.word !== starter[0].word
+    );
+    const expected = chooseRankedWords({
+        anchor,
+        candidates: firstCandidatePool,
+        excluded: new Set([starter[0].word_id]),
+        familiarity: new Map(),
+        count: 1,
+        random: () => 0.999
+    })[0];
+    assert.equal(starter[1].word_id, expected.id);
+    assert.equal(starter[1].source, "recommended");
+    assert.ok(starter.slice(1).every((row, index) =>
+        row.word.length >= 3 && row.word.length <= [4, 5, 5, 5, 6, 6][index]));
     includePriority = true;
-    assert.deepEqual((await words()).map(row => row.word), ["wonderful", "cat", "elephant", "world", "train", "orange", "forest"]);
+    assert.deepEqual((await words()).map(row => row.word).slice(0, 3), ["cat", "wonderful", "elephant"]);
     includePriority = false;
     vocabulary.splice(0, vocabulary.length, ...["melon", "planet", "elephant", "beautiful", "at", "impossible",
         "excellent", "non-word"].map((word, i) => independent(i + 1, word)));
-    assert.deepEqual((await words()).map(row => row.word.length), [5, 6, 2, 8, 9, 9, 10]);
+    const expanded = await words();
+    assert.equal(expanded.length, 7);
+    assert.ok(expanded[0].word.length <= 6);
+    assert.equal(new Set(expanded.map(row => row.word)).size, 7);
     vocabulary.pop();
     vocabulary.pop();
     await assert.rejects(words(), { code: "INSUFFICIENT_WORDS" });
@@ -246,7 +271,9 @@ test("HTTP contract: auth, exactly-once settlement, two anchored groups, and ban
         const starter = await post("starter-word-group", { ...group, login_code });
         assert.equal(starter.status, 200);
         assert.equal(starter.body.eligible, true);
-        assert.deepEqual(starter.body.words.slice(0, 2).map(row => row.word), ["work", "book"]);
+        assert.equal(starter.body.words[0].source, "random");
+        assert.ok(starter.body.words[0].word.length <= 4);
+        assert.ok(starter.body.words.slice(1).some(row => row.source === "recommended"));
         assert.equal(new Set(starter.body.words.map(row => row.word)).size, 7);
         assert.ok(starter.body.words.every(row => row.word !== "never"));
     }
